@@ -46,14 +46,15 @@ end
 -- called by the overlay when you answer a session by voice
 function M.userSpoke() lastUserVoice = hs.timer.secondsSinceEpoch() end
 
--- Home LAN: ~/.voicemode/bin/home-presence (launchd, every 60 s; Hammerspoon can't
--- reach the LAN itself because of macOS Local Network privacy) asks a presence probe
--- whether your phone is home and writes ~/.voicemode/home-state. Leaving home ->
--- away (reason "left-home") once the Mac has been idle HOME_IDLE s; coming home
--- clears only that away. "unknown", a missing file or one older than HOME_STALE s
--- (Mac off the home LAN, probe down, agent not running) = no change.
-local HOME_STATE = HOME .. "/.voicemode/home-state"
-local HOME_POLL, HOME_IDLE, HOME_STALE = 10, 120, 300
+-- Home LAN: every HOME_POLL s ask a presence probe on the home network
+-- (~/.voicemode/home-presence: "<url> <person>", e.g. a homelan /api/people
+-- endpoint returning {"people":[{"name":..,"is_home":bool}]}) whether your phone is
+-- home. Needs Hammerspoon allowed under Privacy & Security > Local Network.
+-- Leaving home -> away (reason "left-home") once the Mac has been idle HOME_IDLE s;
+-- coming home clears only that away. No config, request fails (Mac off the home
+-- LAN, probe down) or unexpected JSON = unknown = no change.
+local HOME_CFG = HOME .. "/.voicemode/home-presence"
+local HOME_POLL, HOME_IDLE = 60, 120
 local homeState = nil      -- true / false / nil (unknown)
 local leavePending = false -- left home, away not applied yet (you were at the Mac)
 local lastHomePoll = 0
@@ -81,17 +82,30 @@ local function onHome(home)
   end
 end
 
-local function pollHome(now)
-  local m = hs.fs.attributes(HOME_STATE, "modification")
-  if not m or now - m > HOME_STALE then return end
-  local fh = io.open(HOME_STATE, "r")
+local function pollHome()
+  local fh = io.open(HOME_CFG, "r")
   if not fh then return end
-  local s = fh:read("l"); fh:close()
-  if s == "home" then onHome(true) elseif s == "away" then onHome(false) end
+  local url, person = (fh:read("l") or ""):match("^(%S+)%s+(.-)%s*$")
+  fh:close()
+  if not url or person == "" then return end
+  if M.homeTask and M.homeTask:isRunning() then return end
+  -- keep the task referenced (M.homeTask) or GC can kill the callback
+  M.homeTask = hs.task.new("/usr/bin/curl", function(code, out)
+    if code ~= 0 then return end
+    local ok, d = pcall(hs.json.decode, out or "")
+    if not ok or type(d) ~= "table" or type(d.people) ~= "table" then return end
+    for _, p in ipairs(d.people) do
+      if type(p) == "table" and p.name == person and type(p.is_home) == "boolean" then
+        pcall(onHome, p.is_home)
+        return
+      end
+    end
+  end, { "-s", "-f", "-m", "5", "--noproxy", "*", url })
+  M.homeTask:start()
 end
 
 local function homeTick(now, idle)
-  if now - lastHomePoll >= HOME_POLL then lastHomePoll = now; pollHome(now) end
+  if now - lastHomePoll >= HOME_POLL then lastHomePoll = now; pollHome() end
   if leavePending and homeState == false then
     if M.away() or M.dnd() then
       leavePending = false -- already quiet; don't stack a second away on top
