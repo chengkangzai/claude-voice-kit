@@ -110,25 +110,33 @@ local dragging = false
 local ROW_ALPHA, MAIN_ALPHA = 0.80, 0.88   -- background opacity
 local HOVER_FADE = 0.2                      -- whole overlay fades to this while hovered, to see what's under it
 local startDrag          -- defined below
-local grabbable = false   -- ⌃⌥ held: the overlay takes the mouse so it can be dragged
+local GRAB_DWELL = 0.5    -- s the pointer rests on the overlay before a plain drag grabs it
+local grabbable = false   -- the overlay takes the mouse (dragable) instead of passing clicks through
+local hoverSince = nil    -- when the pointer arrived over the overlay
+local downs, drags = 0, 0 -- debug counters (voiceOverlay.state())
 
--- Clicks normally pass straight through (a canvas with no mouse callback ignores the
--- mouse). Hold ⌃⌥ to grab it. Hover and modifiers are polled, which needs no
--- Accessibility permission.
-local function onMouseDown(c, msg) if msg == "mouseDown" then startDrag(c) end end
+-- Passing over it: faded and click-through (a canvas with no mouse callback ignores
+-- the mouse), so you can see and click what's underneath. Rest the pointer on it
+-- for GRAB_DWELL s (or hold ⌃⌥ for an instant grab) and it turns solid and can be
+-- dragged. Hover and modifiers are polled, which needs no Accessibility permission.
+-- The grab state lives at module level so the 5 s re-render keeps it.
+local function onMouseDown(c, msg)
+  if msg == "mouseDown" then downs = downs + 1; startDrag(c) end
+end
 local function applyMouse(c)
   if not c then return end
+  if dragging then c:alpha(1) return end
   local f = c:frame()
   local over = hs.geometry.point(hs.mouse.absolutePosition()):inside(hs.geometry.rect(f))
+  local now = hs.timer.secondsSinceEpoch()
+  if over then hoverSince = hoverSince or now else hoverSince = nil end
   local m = hs.eventtap.checkKeyboardModifiers()
-  local grab = (m.ctrl and m.alt) and true or false
+  local grab = over and ((m.ctrl and m.alt) or (now - hoverSince >= GRAB_DWELL)) and true or false
   if grab ~= grabbable then
     grabbable = grab
     c:mouseCallback(grab and onMouseDown or nil)
   end
-  if not dragging then
-    c:alpha((over and not grab) and HOVER_FADE or 1)
-  end
+  c:alpha((over and not grab) and HOVER_FADE or 1)
 end
 
 -- where the stack goes for height h. A dragged position is stored as its left x and
@@ -170,6 +178,7 @@ startDrag = function(c)
       timer:stop()
       dragging = false
       if math.abs(p.x - start.x) + math.abs(p.y - start.y) > 3 then
+        drags = drags + 1
         hs.settings.set(KEY_ANCHOR, { x = x, bottom = y + h })
       end
       if render then render() end
@@ -232,7 +241,7 @@ render = function()
   if canvas then canvas:delete() end
   canvas = hs.canvas.new(frame)
   canvas:canvasMouseEvents(true, false, false, false)   -- only active while grabbable
-  grabbable = false
+  canvas:mouseCallback(grabbable and onMouseDown or nil) -- keep the grab across re-renders
   canvas:level(hs.canvas.windowLevels.overlay)
   canvas:behavior({ "canJoinAllSpaces", "stationary" })
   canvas:clickActivating(false)
@@ -415,6 +424,7 @@ function M.state()
   for pid, o in pairs(others) do parts[#parts + 1] = lookup(pid).label .. "=" .. o.state end
   for _, b in ipairs(busy) do parts[#parts + 1] = b.label .. "=busy" end
   parts[#parts + 1] = "visible=" .. tostring(canvas and canvas:isShowing())
+  parts[#parts + 1] = string.format("grab=%s downs=%d drags=%d", tostring(grabbable), downs, drags)
   if canvas then local f = canvas:frame(); parts[#parts + 1] = string.format("at=%d,%d", f.x, f.y) end
   return table.concat(parts, " | ")
 end

@@ -8,6 +8,7 @@ No cloud speech services, no API keys.
 - **Who's-speaking overlay**: a small pill in the corner shows which session is speaking, listening or waiting, and every Claude Code session that is busy
 - **Voice-only volume**: `⌃⌥]` / `⌃⌥[` change Claude's voice only. Claude's audio is scaled, the Mac volume never moves, so YouTube or music keep playing at their level (saved per output device)
 - **Away mode**: after an hour with no keyboard, mouse or voice reply (or `⌃⌥A` / "brb"), sessions queue their messages instead of speaking, and when you return each session delivers its own message in its own voice, so you answer it directly
+- **Home-network away** (optional): if a presence scanner on your LAN says your phone left home, voice goes away (updates queue); back home, it clears
 - **Doesn't talk over you**: while you dictate (Claude Code `/voice`) or are on a Zoom/Teams call, a speaking session is muted and new voice turns wait
 - **Voice Do Not Disturb**: `⌃⌥D` or daily quiet hours. A guard holds the mic lock so no session can speak, chime or listen; sessions answer in text instead, any Claude audio that plays anyway is silenced inside its player (the Mac is never muted, so YouTube keeps playing), and macOS alert sounds (the terminal bell when a session needs you) are silenced
 
@@ -46,7 +47,7 @@ Then tell Claude "update my voice setup". It re-copies the scripts and keeps you
 | Main voice, language | `~/.voicemode/voicemode.env` (`VOICEMODE_VOICES`, `VOICEMODE_WHISPER_LANGUAGE`) |
 | Quiet hours | `~/.voicemode/quiet-hours`, e.g. `23:30 08:00`, or `off` |
 | DND now | `⌃⌥D`, or `~/.voicemode/bin/dnd on\|off\|status` |
-| Move the overlay | hold `⌃⌥` and drag it (clicks pass through otherwise); `⌃⌥O` cycles screen corners; `⌃⌥H` hides/shows it |
+| Move the overlay | rest the pointer on it for half a second, then drag (or hold `⌃⌥` to grab at once; quick passes fade it and clicks go through); `⌃⌥O` cycles screen corners; `⌃⌥H` hides/shows it |
 | Away now / what's waiting | `⌃⌥A`, `~/.voicemode/bin/away on\|off`, `~/.voicemode/bin/inbox list` |
 | Which session has which voice | `~/.voicemode/bin/voice-sessions` |
 

@@ -46,6 +46,66 @@ end
 -- called by the overlay when you answer a session by voice
 function M.userSpoke() lastUserVoice = hs.timer.secondsSinceEpoch() end
 
+-- Home LAN: ~/.voicemode/bin/home-presence (launchd, every 60 s; Hammerspoon can't
+-- reach the LAN itself because of macOS Local Network privacy) asks a presence probe
+-- whether your phone is home and writes ~/.voicemode/home-state. Leaving home ->
+-- away (reason "left-home") once the Mac has been idle HOME_IDLE s; coming home
+-- clears only that away. "unknown", a missing file or one older than HOME_STALE s
+-- (Mac off the home LAN, probe down, agent not running) = no change.
+local HOME_STATE = HOME .. "/.voicemode/home-state"
+local HOME_POLL, HOME_IDLE, HOME_STALE = 10, 120, 300
+local homeState = nil      -- true / false / nil (unknown)
+local leavePending = false -- left home, away not applied yet (you were at the Mac)
+local lastHomePoll = 0
+
+local function awayReason()
+  local fh = io.open(AWAY, "r")
+  if not fh then return nil end
+  local r = fh:read("l") or ""; fh:close()
+  return r
+end
+
+local function onHome(home)
+  if home == nil or home == homeState then return end
+  local first = homeState == nil
+  homeState = home
+  print("voice_presence: home=" .. tostring(home))
+  if home then
+    leavePending = false
+    if not first and awayReason() == "left-home" then
+      setAway(false)
+      hs.alert.show("🏠 You're home: voice back on", 1.5)
+    end
+  else
+    leavePending = true
+  end
+end
+
+local function pollHome(now)
+  local m = hs.fs.attributes(HOME_STATE, "modification")
+  if not m or now - m > HOME_STALE then return end
+  local fh = io.open(HOME_STATE, "r")
+  if not fh then return end
+  local s = fh:read("l"); fh:close()
+  if s == "home" then onHome(true) elseif s == "away" then onHome(false) end
+end
+
+local function homeTick(now, idle)
+  if now - lastHomePoll >= HOME_POLL then lastHomePoll = now; pollHome(now) end
+  if leavePending and homeState == false then
+    if M.away() or M.dnd() then
+      leavePending = false -- already quiet; don't stack a second away on top
+    elseif idle >= HOME_IDLE then
+      leavePending = false
+      setAway(true, "left-home")
+      hs.alert.show("💤 Phone left home: away. Updates go to Telegram", 2)
+    end
+  end
+end
+
+-- test hook: voicePresence.fakeHome(false) / (true)
+function M.fakeHome(v) onHome(v) end
+
 local function runDigest()
   if digestTask and digestTask:isRunning() then return end
   lastDigestTry = hs.timer.secondsSinceEpoch()
@@ -60,6 +120,7 @@ end
 local function tick()
   local now = hs.timer.secondsSinceEpoch()
   local idle = hs.host.idleTime()
+  homeTick(now, idle)
   local away, dnd = M.away(), M.dnd()
 
   local onCall = false
@@ -103,8 +164,9 @@ function M.status()
 end
 
 function M.state()
-  return string.format("status=%s pending=%d idle=%.0fs sinceVoice=%.0fs limit=%ds",
-    M.status(), M.pending(), hs.host.idleTime(), hs.timer.secondsSinceEpoch() - lastUserVoice, M.IDLE_LIMIT)
+  return string.format("status=%s pending=%d idle=%.0fs sinceVoice=%.0fs limit=%ds home=%s leavePending=%s",
+    M.status(), M.pending(), hs.host.idleTime(), hs.timer.secondsSinceEpoch() - lastUserVoice, M.IDLE_LIMIT,
+    tostring(homeState), tostring(leavePending))
 end
 
 return M

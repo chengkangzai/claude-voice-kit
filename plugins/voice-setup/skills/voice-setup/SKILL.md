@@ -16,6 +16,7 @@ Gives every Claude Code session on this Mac a voice. One install; works in all s
 | Hammerspoon overlay (optional) | Bottom-right pill: which session is speaking / listening / waiting, plus every busy Claude Code session |
 | Hammerspoon volume (optional) | ⌃⌥] / ⌃⌥[ change Claude's voice volume only (scales its audio; Mac volume, YouTube and music untouched); saved per output device |
 | Away mode + inbox (`away`, `presence`, `inbox`, Hammerspoon) | Away after 60 min with no keyboard/mouse/voice, or ⌃⌥A / "brb". Sessions queue messages instead of speaking; a "welcome back" summary is read when you return |
+| Home-network away (optional, `scripts/home-presence` + launchd) | If a LAN presence probe (e.g. a homelan-style scanner) says your phone left home, voice goes away; back home clears it. Off unless `~/.voicemode/home-presence` exists |
 | Dictation pause (Hammerspoon `voice_mic.lua`) | When another app uses the mic (Claude Code /voice dictation, Zoom, Teams), a speaking session is muted and new voice turns wait until you stop |
 | Voice DND (`scripts/dnd` + Hammerspoon) | Sessions stay silent (text only) while on; any Claude audio that plays anyway is silenced inside the player (the Mac itself is never muted); silences macOS alert sounds (terminal bell) and restores them after. ⌃⌥D toggle + daily quiet hours. Separate from macOS Do Not Disturb |
 
@@ -26,6 +27,7 @@ Files referenced below live next to this SKILL.md (`$SKILL_DIR` = the folder con
 User settings live in config files that updates never overwrite:
 - `~/.voicemode/voicemode.env` — `VOICEMODE_VOICES=<main voice>`, language
 - `~/.voicemode/quiet-hours` — one line `HH:MM HH:MM` (DND start end, 24h) or `off`
+- `~/.voicemode/home-presence` (optional) — one line `<url> <person>`, see "Home-network away" in Step 7
 
 ## Rules while installing
 
@@ -76,7 +78,7 @@ If they chose English only, also append `VOICEMODE_WHISPER_LANGUAGE=en`. Check t
 
 ```bash
 mkdir -p ~/.voicemode/bin
-cp "$SKILL_DIR"/scripts/{voice-mode-session,voice-sessions,session-name,voice-identity,dnd,claude-activity,dnd-guard,away,presence,inbox,inbox-speak,inbox-catchup,voicemode-launch.py,voicemode-mouth.py} ~/.voicemode/bin/
+cp "$SKILL_DIR"/scripts/{voice-mode-session,voice-sessions,session-name,voice-identity,dnd,claude-activity,dnd-guard,away,presence,inbox,inbox-speak,inbox-catchup,voicemode-launch.py,voicemode-mouth.py,home-presence} ~/.voicemode/bin/
 mkdir -p ~/.voicemode/lib && cp "$SKILL_DIR"/scripts/voice_gain.py ~/.voicemode/lib/
 chmod +x ~/.voicemode/bin/*
 ```
@@ -161,6 +163,27 @@ voiceMic.onChange = voiceOverlay.refresh
 voiceMic.start()
 ```
 The auto-away limit is `M.IDLE_LIMIT = 60 * 60` in `voice_presence.lua` (seconds).
+
+**Home-network away (optional, only if the user has a LAN presence probe).** Ask whether something on their home network already knows if their phone is home: an endpoint returning JSON `{"people": [{"name": "...", "is_home": true|false}, ...]}`. If not, skip this. Hammerspoon can't query the LAN itself (macOS Local Network privacy blocks it), so a launchd agent does it every 60 s and writes `~/.voicemode/home-state`:
+```bash
+printf '%s\n' "http://<probe-ip>:<port>/api/people <PersonName>" > ~/.voicemode/home-presence
+cat > ~/Library/LaunchAgents/com.voicemode.home-presence.plist <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.voicemode.home-presence</string>
+  <key>ProgramArguments</key><array>
+    <string>/usr/bin/python3</string><string>-I</string><string>$HOME/.voicemode/bin/home-presence</string></array>
+  <key>StartInterval</key><integer>60</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>$HOME/.voicemode/logs/home-presence.log</string>
+  <key>StandardErrorPath</key><string>$HOME/.voicemode/logs/home-presence.log</string>
+</dict></plist>
+EOF
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.voicemode.home-presence.plist
+sleep 3; cat ~/.voicemode/home-state     # expect home / away (unknown = probe unreachable or name not found)
+```
+Phone leaves home → away (reason `left-home`) once the Mac has been idle 2 min; phone back → only that away is cleared (manual away, DND and calls are left alone). Off the home LAN the state is `unknown` and nothing changes.
 Write the quiet hours from Step 0 (24h local time; crossing midnight is fine):
 ```bash
 printf '23:30 08:00\n' > ~/.voicemode/quiet-hours     # or: printf 'off\n' > ~/.voicemode/quiet-hours
@@ -185,7 +208,7 @@ Tell the user, in plain words:
 - `~/.voicemode/bin/voice-sessions` lists which session has which voice.
 - With the extras: the pill in the bottom-right shows who's talking; ⌃⌥] / ⌃⌥[ change Claude's voice volume only.
 - Away: ⌃⌥A, or tell a session "brb". Also automatic after an hour with no keyboard, mouse or voice reply. Sessions queue their messages; when you touch the keyboard again you get a short "Welcome back" and then each session that queued something delivers it itself, in its own voice, so you can answer it directly. `~/.voicemode/bin/inbox list` shows what's waiting.
-- Overlay: clicks pass through it; hold ⌃⌥ and drag to move it, ⌃⌥O cycles the screen corners, ⌃⌥H hides/shows it (all remembered).
+- Overlay: passing over it, it fades and clicks pass through; rest the pointer on it for half a second (it turns solid) and drag to move it, or hold ⌃⌥ to grab it at once; ⌃⌥O cycles the screen corners, ⌃⌥H hides/shows it (all remembered).
 - Do Not Disturb: ⌃⌥D toggles it (🌙/🔔 shown on screen); it also turns on/off at the quiet hours by itself. Terminal: `~/.voicemode/bin/dnd on|off|status`. While on, sessions answer in text and save questions for later.
 
 ## Troubleshooting
@@ -204,7 +227,7 @@ Tell the user, in plain words:
 
 Re-copy the program files; never touch the config files listed at the top.
 ```bash
-cp "$SKILL_DIR"/scripts/{voice-mode-session,voice-sessions,session-name,voice-identity,dnd,claude-activity,dnd-guard,away,presence,inbox,inbox-speak,inbox-catchup,voicemode-launch.py,voicemode-mouth.py} ~/.voicemode/bin/
+cp "$SKILL_DIR"/scripts/{voice-mode-session,voice-sessions,session-name,voice-identity,dnd,claude-activity,dnd-guard,away,presence,inbox,inbox-speak,inbox-catchup,voicemode-launch.py,voicemode-mouth.py,home-presence} ~/.voicemode/bin/
 mkdir -p ~/.voicemode/lib && cp "$SKILL_DIR"/scripts/voice_gain.py ~/.voicemode/lib/
 chmod +x ~/.voicemode/bin/*
 [ -f ~/.hammerspoon/voice_overlay.lua ] && cp "$SKILL_DIR"/hammerspoon/{voice_overlay.lua,voice_volume.lua,voice_presence.lua,voice_mic.lua} ~/.hammerspoon/ \
@@ -215,6 +238,7 @@ chmod +x ~/.voicemode/bin/*
 - If `~/.hammerspoon/init.lua` doesn't mention `voice_presence`, update its voice block to match Step 7 (older installs predate away mode).
 - Compare `$SKILL_DIR/claude-md-snippet.md` with the "Voice mode" section in `~/.claude/CLAUDE.md`; if the snippet has new rules, show the user the difference and update the section with their OK.
 - If `~/Library/LaunchAgents/com.voicemode.dnd-guard.plist` is missing, create it and bootstrap it as in Step 4. Otherwise restart the guard so it runs the new script: `launchctl kickstart -k gui/$(id -u)/com.voicemode.dnd-guard`.
+- Home-network away is new in 1.9.0: offer it (Step 7, "Home-network away") only if the user has a LAN presence probe. If `~/Library/LaunchAgents/com.voicemode.home-presence.plist` exists, `launchctl kickstart -k gui/$(id -u)/com.voicemode.home-presence`.
 - Tell the user to restart Claude Code sessions that use voice (the launcher only runs at session start).
 
 ## Uninstall
@@ -222,6 +246,7 @@ chmod +x ~/.voicemode/bin/*
 ```bash
 claude mcp remove --scope user voicemode
 launchctl bootout gui/$(id -u)/com.voicemode.dnd-guard 2>/dev/null; rm -f ~/Library/LaunchAgents/com.voicemode.dnd-guard.plist
+launchctl bootout gui/$(id -u)/com.voicemode.home-presence 2>/dev/null; rm -f ~/Library/LaunchAgents/com.voicemode.home-presence.plist
 voicemode service disable mlx-audio; voicemode service stop mlx-audio
 uv tool uninstall voice-mode; uv tool uninstall mlx-audio 2>/dev/null
 rm -rf ~/.voicemode
